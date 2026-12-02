@@ -5,6 +5,8 @@ import storage.WordStorage;
 
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -24,6 +26,26 @@ class BotManagerTest {
         assertEquals(1, manager.getActiveSessionCount());
         assertTrue(manager.handleMessage("user-2", "лампа").contains("Поздравляю"));
         assertEquals(0, manager.getActiveSessionCount());
+    }
+
+    @Test
+    void expiresIdleSessionsWhenNextMessageArrives() {
+        AtomicLong nanoTime = new AtomicLong();
+        BotManager manager = new BotManager(new WordStorage(
+                List.of("книга", "лампа"), new SequenceRandom()), nanoTime::get);
+
+        assertTrue(manager.handleMessage("user-1", "лампа").contains("Результат:"));
+        assertTrue(manager.handleMessage("user-2", "книга").contains("Результат:"));
+
+        nanoTime.addAndGet(TimeUnit.MINUTES.toNanos(29));
+        assertTrue(manager.handleMessage("user-1", "лампа").contains("Осталось попыток: 4"));
+        assertTrue(manager.handleMessage("user-2", "книга").contains("Осталось попыток: 4"));
+
+        nanoTime.addAndGet(TimeUnit.MINUTES.toNanos(30));
+        String response = manager.handleMessage("user-1", "лампа");
+
+        assertTrue(response.contains("Осталось попыток: 5"));
+        assertEquals(1, manager.getActiveSessionCount());
     }
 
     private static final class SequenceRandom extends Random {
