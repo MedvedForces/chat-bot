@@ -14,10 +14,18 @@ public class BotManager {
 
     public String handleMessage(String userId, String message) {
         WordleGameSession session = sessions.computeIfAbsent(userId, id -> new WordleGameSession(wordStorage));
-        return session.processInput(message);
+        String response = session.processInput(message);
+        if (session.isGameOver()) {
+            sessions.remove(userId, session);
+        }
+        return response;
     }
 
     public String getGeneralWelcomeMessage() {
-        return new WordleGameSession(wordStorage).getWelcomeMessage();
+        return WordleGameSession.WELCOME_MESSAGE;
+    }
+
+    public int getActiveSessionCount() {
+        return sessions.size();
     }
 }

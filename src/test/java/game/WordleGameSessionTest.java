@@ -3,27 +3,109 @@ package game;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import storage.WordStorage;
+
+import java.util.List;
+import java.util.Random;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class WordleGameSessionTest {
-
     private WordleGameSession session;
 
     @BeforeEach
     void setUp() {
-        WordStorage storage = new WordStorage();
+        session = new WordleGameSession(new WordStorage(List.of("книга", "лампа"), new FirstChoiceRandom()));
+    }
+
+    @Test
+    void helpReturnsWelcomeMessageWithoutSpendingAttempt() {
+        assertEquals(WordleGameSession.WELCOME_MESSAGE, session.processInput("\\help"));
+        assertTrue(session.processInput("книга").contains("Поздравляю"));
+    }
+
+    @Test
+    void invalidInputDoesNotSpendAttempt() {
+        assertTrue(session.processInput("кот").contains("ровно из 5 букв"));
+        assertTrue(session.processInput("xxxxx").contains("ровно из 5 букв"));
+        assertTrue(session.processInput("книга").contains("Поздравляю"));
+    }
+
+    @Test
+    void nullInputReturnsPromptWithoutEndingGame() {
+        assertTrue(session.processInput(null).contains("введите слово"));
+        assertFalse(session.isGameOver());
+        assertTrue(session.processInput("книга").contains("Поздравляю"));
+    }
+
+    @Test
+    void unknownFiveLetterWordDoesNotSpendAttempt() {
+        assertTrue(session.processInput("песок").contains("не знаю такого слова"));
+        assertTrue(session.processInput("книга").contains("Поздравляю"));
+    }
+
+    @Test
+    void reportsWinAndRejectsFurtherGuesses() {
+        assertTrue(session.processInput("КНИГА").contains("Поздравляю"));
+        assertTrue(session.isGameOver());
+        assertEquals(WordleGameSession.WELCOME_MESSAGE, session.processInput("\\help"));
+        assertTrue(session.processInput("лампа").contains("Результат:"));
+        assertFalse(session.isGameOver());
+    }
+
+    @Test
+    void newCommandResetsAttemptsAndGameOverState() {
+        session.processInput("книга");
+        assertTrue(session.isGameOver());
+        assertTrue(session.processInput("\\new").contains("Начата новая игра"));
+        assertFalse(session.isGameOver());
+        assertTrue(session.processInput("книга").contains("Поздравляю"));
+    }
+
+    @Test
+    void lastFailedAttemptRevealsSecretWord() {
+        WordStorage storage = new WordStorage(List.of("книга", "лампа"), new FirstChoiceRandom());
         session = new WordleGameSession(storage);
+        for (int i = 0; i < WordleGameSession.MAX_ATTEMPTS - 1; i++) {
+            session.processInput("лампа");
+        }
+        String last = session.processInput("лампа");
+        assertTrue(last.contains("Результат:"));
+        assertTrue(last.contains("\n л   а   м   п   а \n _   _   _   _  [а]"), last);
+        assertTrue(last.contains("Попытки закончились"));
+        assertTrue(last.contains("книга"));
+        assertTrue(session.isGameOver());
     }
 
     @Test
-    void testHelpCommandReturnsWelcomeMessage() {
-        String response = session.processInput("\\help");
-        assertTrue(response.contains("Привет! Я бот для игры в Wordle"));
+    void nextGuessStartsANewGameAfterGameOver() {
+        session.processInput("книга");
+        assertTrue(session.isGameOver());
+
+        String response = session.processInput("лампа");
+        assertTrue(response.contains("Результат:"));
+        assertTrue(response.contains("Осталось попыток: 5"));
+        assertFalse(session.isGameOver());
     }
 
     @Test
-    void testInvalidLengthInput() {
-        String response = session.processInput("кот");
-        assertTrue(response.contains("Слово должно состоять ровно из 5 букв"));
+    void repeatedLettersAreNotMarkedMoreOftenThanPresent() {
+        WordStorage storage = new WordStorage(List.of("бвгая", "ааппп"), new FirstChoiceRandom());
+        session = new WordleGameSession(storage);
+        String response = session.processInput("ааппп");
+        assertTrue(response.contains(" а   а   п   п   п \n(а)  _   _   _   _ "), response);
+    }
+
+    @Test
+    void feedbackHandlesYoAndLettersAfterYo() {
+        WordStorage storage = new WordStorage(List.of("ёжикя", "яёжик"), new FirstChoiceRandom());
+        session = new WordleGameSession(storage);
+        assertTrue(session.processInput("яёжик").contains("(я) (ё) (ж) (и) (к)"));
+    }
+
+    private static final class FirstChoiceRandom extends Random {
+        @Override
+        public int nextInt(int bound) {
+            return 0;
+        }
     }
 }
