@@ -1,9 +1,12 @@
 package game;
 
+import logging.GameLogger;
 import storage.WordStorage;
 import java.util.Locale;
+import java.util.logging.Logger;
 
 public class WordleGameSession {
+    private static final Logger LOGGER = GameLogger.getLogger();
     public static final int MAX_ATTEMPTS = 6;
     public static final String WELCOME_MESSAGE = "Привет! Я бот для игры в Wordle.\n" +
             "Правила: я загадал слово из 5 букв. У тебя есть 6 попыток угадать его.\n" +
@@ -30,6 +33,7 @@ public class WordleGameSession {
         this.secretWord = wordStorage.getRandomWord();
         this.attemptsLeft = MAX_ATTEMPTS;
         this.isGameOver = false;
+        LOGGER.info("Начата новая игра");
     }
 
     public String getWelcomeMessage() {
