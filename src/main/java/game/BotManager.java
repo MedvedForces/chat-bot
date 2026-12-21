@@ -16,6 +16,7 @@ public class BotManager {
     private final WordStorage wordStorage;
     private final LongSupplier nanoTime;
     private final ConcurrentMap<String, SessionEntry> sessions = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, PlayerStats> playerStats = new ConcurrentHashMap<>();
 
     public BotManager(WordStorage wordStorage) {
         this(wordStorage, System::nanoTime);
@@ -27,27 +28,41 @@ public class BotManager {
     }
 
     public String handleMessage(String userId, String message) {
+        return handleTurn(userId, message).message();
+    }
+
+    public TurnResult handleTurn(String userId, String message) {
         long now = nanoTime.getAsLong();
         removeExpiredSessions(now);
 
-        AtomicReference<String> response = new AtomicReference<>();
+        AtomicReference<TurnResult> response = new AtomicReference<>();
         sessions.compute(userId, (id, entry) -> {
             if (entry == null) {
                 entry = new SessionEntry(new WordleGameSession(wordStorage), now);
-                LOGGER.info("Создана новая игровая сессия для пользователя " + userId);
+                LOGGER.info("user=" + formatMessage(userId) + " event=session_created");
             }
             synchronized (entry) {
                 if (isExpired(entry, now)) {
                     entry = new SessionEntry(new WordleGameSession(wordStorage), now);
-                    LOGGER.info("Сессия пользователя " + userId + " истекла и была перезапущена");
+                    LOGGER.info("user=" + formatMessage(userId) + " event=session_expired_restarted");
                 }
                 entry.lastActivityNanos = now;
-                LOGGER.info("Сообщение от пользователя " + userId + ": " + formatMessage(message));
-                response.set(entry.session.processInput(message));
-                LOGGER.info("Ответ пользователю " + userId + ": " + response.get());
+                LOGGER.info("user=" + formatMessage(userId) + " event=input message=" + formatMessage(message));
+                TurnResult turn = entry.session.processTurn(message);
+                GameOutcome outcome = turn.outcome();
+                if (outcome == GameOutcome.WON || outcome == GameOutcome.LOST) {
+                    playerStats.compute(userId, (key, stats) -> (stats == null ? PlayerStats.EMPTY : stats)
+                            .record(outcome));
+                }
+                if (turn.outcome() == GameOutcome.STATISTICS) {
+                    PlayerStats stats = playerStats.getOrDefault(userId, PlayerStats.EMPTY);
+                    turn = new TurnResult(GameOutcome.STATISTICS, stats.asMessage());
+                }
+                response.set(turn);
+                LOGGER.info("user=" + formatMessage(userId) + " event=output outcome=" + turn.outcome()
+                        + " message=" + formatMessage(turn.message()));
                 if (entry.session.isGameOver()) {
-                    LOGGER.info("Игровая сессия пользователя " + userId + " завершена");
-                    return null;
+                    LOGGER.info("user=" + formatMessage(userId) + " event=game_finished outcome=" + turn.outcome());
                 }
                 return entry;
             }
@@ -72,7 +87,7 @@ public class BotManager {
                     }
                     synchronized (current) {
                         if (isExpired(current, now)) {
-                            LOGGER.info("Удалена устаревшая сессия пользователя " + userId);
+                            LOGGER.info("Удалена устаревшая сессия пользователя " + formatMessage(userId));
                             return null;
                         }
                         return current;
@@ -84,7 +99,8 @@ public class BotManager {
         if (message == null) {
             return "<null>";
         }
-        return "\"" + message.trim().replace('\n', ' ') + "\"";
+        return "\"" + message.trim().replace("\\", "\\\\").replace("\r", "\\r")
+                .replace("\n", "\\n").replace("\t", "\\t") + "\"";
     }
 
     private static boolean isExpired(SessionEntry entry, long now) {
@@ -98,6 +114,23 @@ public class BotManager {
         private SessionEntry(WordleGameSession session, long lastActivityNanos) {
             this.session = session;
             this.lastActivityNanos = lastActivityNanos;
+        }
+    }
+
+    private record PlayerStats(int played, int wins, int losses, int currentStreak, int bestStreak) {
+        private static final PlayerStats EMPTY = new PlayerStats(0, 0, 0, 0, 0);
+
+        private PlayerStats record(GameOutcome outcome) {
+            if (outcome == GameOutcome.WON) {
+                int streak = currentStreak + 1;
+                return new PlayerStats(played + 1, wins + 1, losses, streak, Math.max(bestStreak, streak));
+            }
+            return new PlayerStats(played + 1, wins, losses + 1, 0, bestStreak);
+        }
+
+        private String asMessage() {
+            return "Статистика: игр " + played + ", побед " + wins + ", поражений " + losses
+                    + ", текущая серия побед " + currentStreak + ", лучшая серия " + bestStreak + ".";
         }
     }
 }

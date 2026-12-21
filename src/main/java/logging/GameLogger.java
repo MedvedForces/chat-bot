@@ -31,6 +31,9 @@ public final class GameLogger {
     }
 
     private static void configureFileHandler() {
+        if (!Boolean.parseBoolean(System.getProperty("wordle.logging.enabled", "true"))) {
+            return;
+        }
         try {
             Path logsDirectory = Path.of("logs");
             Files.createDirectories(logsDirectory);

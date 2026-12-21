@@ -3,7 +3,10 @@ package storage;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
+import storage.WordDifficulty;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -11,12 +14,22 @@ class WordStorageTest {
     @Test
     void loadsProjectDictionaryFromResources() {
         WordStorage storage = new WordStorage();
-        for (int i = 0; i < 500; i++) {
-            String word = storage.getRandomWord();
-            assertNotNull(word);
-            assertEquals(5, word.length());
-            assertTrue(storage.isValidWord(word));
+        for (int length : WordStorage.SUPPORTED_LENGTHS) {
+            for (int i = 0; i < 30; i++) {
+                String word = storage.getRandomWord(length);
+                assertNotNull(word);
+                assertEquals(length, word.length());
+                assertTrue(storage.isValidWord(word, length));
+            }
         }
+    }
+
+    @Test
+    void selectsSimpleAndHardWordsFromSeparatePools() {
+        WordStorage storage = new WordStorage(
+                Map.of(5, Set.of("арбуз", "русак")), new Random(0));
+        assertEquals("арбуз", storage.getRandomWord(5, WordDifficulty.EASY));
+        assertEquals("русак", storage.getRandomWord(5, WordDifficulty.HARD));
     }
 
     @Test
@@ -44,7 +57,7 @@ class WordStorageTest {
         assertThrows(IllegalArgumentException.class,
                 () -> new WordStorage(List.of(), new Random(0)));
         assertThrows(IllegalArgumentException.class,
-                () -> new WordStorage(List.of("тест"), new Random(0)));
+                () -> new WordStorage(List.of("слово!"), new Random(0)));
         assertThrows(IllegalArgumentException.class,
                 () -> new WordStorage(List.of("abcde"), new Random(0)));
     }

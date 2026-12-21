@@ -1,6 +1,7 @@
 package console;
 
 import game.BotManager;
+import game.GameOutcome;
 import storage.WordStorage;
 
 import java.io.BufferedReader;
@@ -24,12 +25,11 @@ public class ConsoleApp {
                 : null;
         String input;
         while ((input = console != null ? console.readLine() : reader.readLine()) != null) {
-            if (input.equalsIgnoreCase("\\exit") || input.equalsIgnoreCase("exit")) {
-                System.out.println("До свидания!");
+            var turn = botManager.handleTurn(consoleUserId, input);
+            System.out.println(turn.message());
+            if (turn.outcome() == GameOutcome.EXIT) {
                 break;
             }
-
-            System.out.println(botManager.handleMessage(consoleUserId, input));
         }
     }
 }

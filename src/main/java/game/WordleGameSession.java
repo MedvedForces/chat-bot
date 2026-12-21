@@ -1,39 +1,59 @@
 package game;
 
-import logging.GameLogger;
-import storage.WordStorage;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
-import java.util.logging.Logger;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import storage.IWordSource;
+import storage.WordDifficulty;
 
 public class WordleGameSession {
-    private static final Logger LOGGER = GameLogger.getLogger();
     public static final int MAX_ATTEMPTS = 6;
-    public static final String WELCOME_MESSAGE = "Привет! Я бот для игры в Wordle.\n" +
-            "Правила: я загадал слово из 5 букв. У тебя есть 6 попыток угадать его.\n" +
-            "Обозначения в ответах:\n" +
-            "  [буква] — буква на своем месте\n" +
-            "  (буква) — буква есть в слове, но не на своем месте\n" +
-            "  _ — буквы нет в слове\n\n" +
-            "Команды:\n" +
-            "  \\help — показать эту справку\n" +
-            "  \\new — начать новую игру (можно также сразу ввести новое слово)\n" +
-            "Введи слово из 5 букв, чтобы сделать первую попытку!";
+    public static final List<Integer> SUPPORTED_LENGTHS = List.of(4, 5, 6, 7, 8, 9);
+    private static final Pattern RUSSIAN_WORD = Pattern.compile("[а-яё]+");
+    private static final Map<String, Command> COMMANDS = Map.of(
+            "\\help", Command.HELP,
+            "\\new", Command.NEW_GAME,
+            "\\hint", Command.HINT,
+            "\\stats", Command.STATISTICS,
+            "\\exit", Command.EXIT,
+            "exit", Command.EXIT
+    );
 
-    private final WordStorage wordStorage;
+    public static final String WELCOME_MESSAGE = "Привет! Я бот для игры в Wordle.\n" +
+            "Угадай слово за " + MAX_ATTEMPTS + " попыток.\n" +
+            "Подсказки: [буква] на месте, (буква) есть в слове, _ нет в слове.\n" +
+            "Команда \\hint открывает случайную букву и тратит одну попытку.\n" +
+            "Перед первой игрой выбери длину: введи число от 4 до 9. По умолчанию — 5 " +
+            "(нажми Enter или сразу введи пятибуквенное слово).\n" +
+            "Команды: \\help, \\new, \\hint, \\stats, \\level 4..9, \\difficulty easy|normal|hard, \\exit.\n" +
+            "После завершения игры можно сразу ввести догадку для новой игры.";
+
+    private final IWordSource wordSource;
+    private final Random random = new Random();
+    private final Set<Integer> hintedPositions = new HashSet<>();
     private String secretWord;
     private int attemptsLeft;
+    private int wordLength = 5;
+    private WordDifficulty wordDifficulty = WordDifficulty.NORMAL;
     private boolean isGameOver;
+    private boolean awaitingInitialLengthChoice = true;
 
-    public WordleGameSession(WordStorage wordStorage) {
-        this.wordStorage = wordStorage;
+    public WordleGameSession(IWordSource wordSource) {
+        this.wordSource = wordSource;
         startNewGame();
     }
 
     public void startNewGame() {
-        this.secretWord = wordStorage.getRandomWord();
+        this.secretWord = wordSource.getRandomWord(wordLength, wordDifficulty);
         this.attemptsLeft = MAX_ATTEMPTS;
         this.isGameOver = false;
-        LOGGER.info("Начата новая игра");
+        this.hintedPositions.clear();
     }
 
     public String getWelcomeMessage() {
@@ -41,91 +61,216 @@ public class WordleGameSession {
     }
 
     public String processInput(String input) {
+        return processTurn(input).message();
+    }
+
+    public TurnResult processTurn(String input) {
         if (input == null) {
-            return "Пожалуйста, введите слово.";
+            return result(GameOutcome.INVALID_INPUT, "Пожалуйста, введите слово.");
         }
         String trimmed = input.trim().toLowerCase(Locale.ROOT);
-
-        if (trimmed.equals("\\help")) {
-            return getWelcomeMessage();
+        Command command = COMMANDS.get(trimmed);
+        if (command != null) {
+            return processCommand(command);
         }
-
-        if (trimmed.equals("\\new")) {
-            startNewGame();
-            return "Начата новая игра! Я загадал новое слово из 5 букв. Жду твою попытку:";
+        if (trimmed.startsWith("\\level ")) {
+            return changeLength(trimmed.substring("\\level ".length()).trim());
         }
-
+        if (trimmed.startsWith("\\difficulty ")) {
+            return changeWordDifficulty(trimmed.substring("\\difficulty ".length()).trim());
+        }
+        if (awaitingInitialLengthChoice) {
+            if (trimmed.isEmpty()) {
+                awaitingInitialLengthChoice = false;
+                startNewGame();
+                return result(GameOutcome.NEW_GAME, "По умолчанию выбрано 5 букв. Игра началась!");
+            }
+            if (trimmed.matches("[4-9]")) {
+                return changeLength(trimmed);
+            }
+            if (trimmed.length() == 5 && RUSSIAN_WORD.matcher(trimmed).matches()) {
+                awaitingInitialLengthChoice = false;
+            } else {
+                return result(GameOutcome.INVALID_INPUT,
+                        "Выбери длину слова числом от 4 до 9 или оставь пустой ввод для 5 букв.");
+            }
+        }
+        if (trimmed.startsWith("\\")) {
+            return result(GameOutcome.INVALID_INPUT, "Неизвестная команда. Введи \\help для списка команд.");
+        }
         if (isGameOver) {
             startNewGame();
         }
-
-        if (trimmed.length() != 5 || !trimmed.matches("[а-яё]{5}")) {
-            return "Слово должно состоять ровно из 5 букв! Попробуй еще раз:";
+        if (trimmed.length() != wordLength || !RUSSIAN_WORD.matcher(trimmed).matches()) {
+            return result(GameOutcome.INVALID_INPUT,
+                    "Слово должно состоять ровно из " + wordLength + " русских букв.");
         }
-
-        if (!wordStorage.isValidWord(trimmed)) {
-            return "Я не знаю такого слова. Попробуй слово из моего словаря:";
+        if (!wordSource.isValidWord(trimmed, wordLength)) {
+            return result(GameOutcome.UNKNOWN_WORD, "Я не знаю такого слова. Попробуй другое:");
         }
 
         attemptsLeft--;
+        String feedback = evaluateGuess(trimmed, secretWord);
         if (trimmed.equals(secretWord)) {
             isGameOver = true;
-            return "Поздравляю! Ты угадал слово: " + secretWord +
-                    "! Введи \\new или сразу новое слово для следующей игры.";
+            return result(GameOutcome.WON, "Поздравляю! Ты угадал слово: " + secretWord +
+                    ". Введи \\new или сразу догадку для следующей игры.");
         }
-
-        String feedback = evaluateGuess(trimmed, secretWord);
-        if (attemptsLeft <= 0) {
+        if (attemptsLeft == 0) {
             isGameOver = true;
-            return "Результат:\n" + feedback + "\nПопытки закончились. Я загадал слово: " + secretWord +
-                    ". Введи \\new или сразу новое слово для следующей игры.";
+            return result(GameOutcome.LOST, "Результат:\n" + feedback + "\nПопытки закончились. Я загадал слово: " +
+                    secretWord + ". Введи \\new или сразу догадку для следующей игры.");
         }
+        return result(GameOutcome.CONTINUE, "Результат:\n" + feedback + "\nОсталось попыток: " + attemptsLeft);
+    }
 
-        return "Результат:\n" + feedback + "\nОсталось попыток: " + attemptsLeft + ". Жду следующую попытку:";
+    private TurnResult processCommand(Command command) {
+        return switch (command) {
+            case HELP -> result(GameOutcome.HELP, getWelcomeMessage());
+            case NEW_GAME -> {
+                awaitingInitialLengthChoice = false;
+                startNewGame();
+                yield result(GameOutcome.NEW_GAME, "Начата новая игра: " + wordLength + " букв, сложность " +
+                        wordDifficulty.name().toLowerCase(Locale.ROOT) + ". Введи слово:");
+            }
+            case HINT -> giveHint();
+            case STATISTICS -> result(GameOutcome.STATISTICS, "");
+            case EXIT -> result(GameOutcome.EXIT, "До свидания!");
+        };
+    }
+
+    private TurnResult changeLength(String value) {
+        try {
+            int requestedLength = Integer.parseInt(value);
+            if (!SUPPORTED_LENGTHS.contains(requestedLength)) {
+                return result(GameOutcome.INVALID_INPUT, "Длина должна быть от 4 до 9 букв.");
+            }
+            try {
+                wordSource.getRandomWord(requestedLength, wordDifficulty);
+            } catch (IllegalArgumentException exception) {
+                return result(GameOutcome.INVALID_INPUT, "Для этой длины нет словаря.");
+            }
+            wordLength = requestedLength;
+            awaitingInitialLengthChoice = false;
+            startNewGame();
+            return result(GameOutcome.DIFFICULTY_CHANGED,
+                    "Установлена длина " + wordLength + ". Новая игра началась, введи слово:");
+        } catch (NumberFormatException exception) {
+            return result(GameOutcome.INVALID_INPUT, "Используй команду \\level с числом от 4 до 9.");
+        }
+    }
+
+    private TurnResult changeWordDifficulty(String value) {
+        WordDifficulty requestedDifficulty = switch (value) {
+            case "easy", "простая" -> WordDifficulty.EASY;
+            case "normal", "обычная" -> WordDifficulty.NORMAL;
+            case "hard", "сложная" -> WordDifficulty.HARD;
+            default -> null;
+        };
+        if (requestedDifficulty == null) {
+            return result(GameOutcome.INVALID_INPUT, "Сложность: easy, normal или hard.");
+        }
+        try {
+            wordSource.getRandomWord(wordLength, requestedDifficulty);
+        } catch (IllegalArgumentException exception) {
+            return result(GameOutcome.INVALID_INPUT, "Для этой длины пока нет слов такого уровня.");
+        }
+        wordDifficulty = requestedDifficulty;
+        awaitingInitialLengthChoice = false;
+        startNewGame();
+        return result(GameOutcome.DIFFICULTY_CHANGED, "Установлена сложность " + value + ". Новая игра началась.");
+    }
+
+    private TurnResult giveHint() {
+        awaitingInitialLengthChoice = false;
+        if (isGameOver) {
+            startNewGame();
+        }
+        if (attemptsLeft <= 1) {
+            return result(GameOutcome.INVALID_INPUT, "Подсказка стоит одну попытку; для неё нужна ещё одна попытка.");
+        }
+        List<Integer> available = new ArrayList<>();
+        for (int i = 0; i < wordLength; i++) {
+            if (!hintedPositions.contains(i)) {
+                available.add(i);
+            }
+        }
+        if (available.isEmpty()) {
+            return result(GameOutcome.INVALID_INPUT, "Все буквы уже открыты подсказками.");
+        }
+        int position = available.get(random.nextInt(available.size()));
+        hintedPositions.add(position);
+        attemptsLeft--;
+        StringBuilder masked = new StringBuilder();
+        for (int i = 0; i < wordLength; i++) {
+            if (i > 0) masked.append(' ');
+            masked.append(hintedPositions.contains(i) ? secretWord.charAt(i) : '_');
+        }
+        return result(GameOutcome.HINT, "Подсказка: позиция " + (position + 1) + " — «" +
+                secretWord.charAt(position) + "». " + masked + "\nОсталось попыток: " + attemptsLeft);
     }
 
     private String evaluateGuess(String guess, String secret) {
-        StringBuilder guessRow = new StringBuilder();
-        StringBuilder feedbackRow = new StringBuilder();
-        int[] remaining = new int[33];
-        for (int i = 0; i < secret.length(); i++) {
+        LetterStatus[] statuses = new LetterStatus[wordLength];
+        int[] remaining = new int[Alphabet.LETTERS.length()];
+        for (int i = 0; i < wordLength; i++) {
             if (guess.charAt(i) != secret.charAt(i)) {
-                remaining[letterIndex(secret.charAt(i))]++;
+                remaining[Alphabet.indexOf(secret.charAt(i))]++;
             }
         }
-        for (int i = 0; i < 5; i++) {
-            char gChar = guess.charAt(i);
-            char sChar = secret.charAt(i);
-            if (i > 0) {
-                guessRow.append(' ');
-                feedbackRow.append(' ');
-            }
-            guessRow.append(' ').append(gChar).append(' ');
-            if (gChar == sChar) {
-                appendFeedbackCell(feedbackRow, "[" + gChar + "]");
-            } else if (remaining[letterIndex(gChar)] > 0) {
-                appendFeedbackCell(feedbackRow, "(" + gChar + ")");
-                remaining[letterIndex(gChar)]--;
+        for (int i = 0; i < wordLength; i++) {
+            char guessed = guess.charAt(i);
+            if (guessed == secret.charAt(i)) {
+                statuses[i] = LetterStatus.CORRECT_POSITION;
+            } else if (remaining[Alphabet.indexOf(guessed)] > 0) {
+                statuses[i] = LetterStatus.PRESENT;
+                remaining[Alphabet.indexOf(guessed)]--;
             } else {
-                appendFeedbackCell(feedbackRow, "_");
+                statuses[i] = LetterStatus.ABSENT;
             }
         }
-        return guessRow + "\n" + feedbackRow;
+        return formatRows(guess, statuses);
     }
 
-    private void appendFeedbackCell(StringBuilder row, String marker) {
-        if (marker.length() == 1) {
-            row.append(' ').append(marker).append(' ');
-        } else {
-            row.append(marker);
+    private String formatRows(String word, LetterStatus[] statuses) {
+        StringBuilder letters = new StringBuilder();
+        StringBuilder hints = new StringBuilder();
+        for (int i = 0; i < wordLength; i++) {
+            if (i > 0) {
+                letters.append(' ');
+                hints.append(' ');
+            }
+            letters.append(' ').append(word.charAt(i)).append(' ');
+            hints.append(statuses[i].marker(word.charAt(i)));
+            if (statuses[i] == LetterStatus.ABSENT) {
+                hints.insert(hints.length() - 1, ' ');
+                hints.append(' ');
+            }
         }
+        return letters + "\n" + hints;
+    }
+
+    private static TurnResult result(GameOutcome outcome, String message) {
+        return new TurnResult(outcome, message);
     }
 
     public boolean isGameOver() {
         return isGameOver;
     }
 
-    private int letterIndex(char letter) {
-        return letter == 'ё' ? 6 : letter - 'а' + (letter > 'ё' ? 1 : 0);
+    public int getWordLength() {
+        return wordLength;
+    }
+
+    private enum Command { HELP, NEW_GAME, HINT, STATISTICS, EXIT }
+
+    private static final class Alphabet {
+        private static final String LETTERS = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+
+        private static int indexOf(char letter) {
+            int index = LETTERS.indexOf(letter);
+            if (index < 0) throw new IllegalArgumentException("Недопустимая буква: " + letter);
+            return index;
+        }
     }
 }

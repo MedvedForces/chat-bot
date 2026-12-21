@@ -25,8 +25,9 @@ class WordleGameSessionTest {
 
     @Test
     void invalidInputDoesNotSpendAttempt() {
-        assertTrue(session.processInput("кот").contains("ровно из 5 букв"));
-        assertTrue(session.processInput("xxxxx").contains("ровно из 5 букв"));
+        session.processInput("");
+        assertTrue(session.processInput("кот").contains("ровно из 5 русских букв"));
+        assertTrue(session.processInput("xxxxx").contains("ровно из 5 русских букв"));
         assertTrue(session.processInput("книга").contains("Поздравляю"));
     }
 
@@ -89,7 +90,7 @@ class WordleGameSessionTest {
 
     @Test
     void repeatedLettersAreNotMarkedMoreOftenThanPresent() {
-        WordStorage storage = new WordStorage(List.of("бвгая", "ааппп"), new FirstChoiceRandom());
+        WordStorage storage = new WordStorage(List.of("бвгая", "ааппп"), new LastChoiceRandom());
         session = new WordleGameSession(storage);
         String response = session.processInput("ааппп");
         assertTrue(response.contains(" а   а   п   п   п \n(а)  _   _   _   _ "), response);
@@ -97,15 +98,58 @@ class WordleGameSessionTest {
 
     @Test
     void feedbackHandlesYoAndLettersAfterYo() {
-        WordStorage storage = new WordStorage(List.of("ёжикя", "яёжик"), new FirstChoiceRandom());
+        WordStorage storage = new WordStorage(List.of("ёжикя", "яёжик"), new LastChoiceRandom());
         session = new WordleGameSession(storage);
         assertTrue(session.processInput("яёжик").contains("(я) (ё) (ж) (и) (к)"));
+    }
+
+    @Test
+    void levelCommandChangesRequiredWordLength() {
+        session = new WordleGameSession(new WordStorage());
+        TurnResult changed = session.processTurn("\\level 4");
+        assertEquals(GameOutcome.DIFFICULTY_CHANGED, changed.outcome());
+        assertEquals(4, session.getWordLength());
+        assertTrue(session.processInput("домик").contains("ровно из 4"));
+        assertTrue(session.processInput("зима").contains("Результат:"));
+    }
+
+    @Test
+    void asksForLengthBeforeTheFirstRoundAndAcceptsASelection() {
+        session = new WordleGameSession(new WordStorage());
+        assertTrue(session.getWelcomeMessage().contains("Перед первой игрой выбери длину"));
+        TurnResult selected = session.processTurn("4");
+        assertEquals(GameOutcome.DIFFICULTY_CHANGED, selected.outcome());
+        assertEquals(4, session.getWordLength());
+    }
+
+    @Test
+    void emptyInitialSelectionUsesFiveLettersByDefault() {
+        session = new WordleGameSession(new WordStorage());
+        TurnResult selected = session.processTurn("");
+        assertEquals(GameOutcome.NEW_GAME, selected.outcome());
+        assertTrue(selected.message().contains("По умолчанию выбрано 5 букв"));
+        assertEquals(5, session.getWordLength());
+    }
+
+    @Test
+    void hintRevealsALetterAndCostsOneAttempt() {
+        TurnResult hint = session.processTurn("\\hint");
+        assertEquals(GameOutcome.HINT, hint.outcome());
+        assertTrue(hint.message().contains("Подсказка: позиция"));
+        assertTrue(hint.message().contains("Осталось попыток: 5"));
     }
 
     private static final class FirstChoiceRandom extends Random {
         @Override
         public int nextInt(int bound) {
             return 0;
+        }
+    }
+
+    private static final class LastChoiceRandom extends Random {
+        @Override
+        public int nextInt(int bound) {
+            return bound - 1;
         }
     }
 }

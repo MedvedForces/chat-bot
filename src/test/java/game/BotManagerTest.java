@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class BotManagerTest {
     @Test
-    void createsIndependentSessionForEachUserAndRemovesFinishedSessions() {
+    void createsIndependentSessionsAndKeepsSettingsAcrossRounds() {
         BotManager manager = new BotManager(new WordStorage(
                 List.of("книга", "лампа"), new SequenceRandom()));
 
@@ -23,9 +23,9 @@ class BotManagerTest {
         assertEquals(2, manager.getActiveSessionCount());
 
         assertTrue(manager.handleMessage("user-1", "книга").contains("Поздравляю"));
-        assertEquals(1, manager.getActiveSessionCount());
+        assertEquals(2, manager.getActiveSessionCount());
         assertTrue(manager.handleMessage("user-2", "лампа").contains("Поздравляю"));
-        assertEquals(0, manager.getActiveSessionCount());
+        assertEquals(2, manager.getActiveSessionCount());
     }
 
     @Test
@@ -46,6 +46,19 @@ class BotManagerTest {
 
         assertTrue(response.contains("Осталось попыток: 5"));
         assertEquals(1, manager.getActiveSessionCount());
+    }
+
+    @Test
+    void tracksWinsAndLossesPerUser() {
+        BotManager manager = new BotManager(new WordStorage(
+                List.of("книга", "лампа"), new SequenceRandom()));
+        assertTrue(manager.handleMessage("user-1", "книга").contains("Поздравляю"));
+        manager.handleMessage("user-1", "книга");
+        for (int i = 0; i < 5; i++) {
+            manager.handleMessage("user-1", "книга");
+        }
+        String stats = manager.handleMessage("user-1", "\\stats");
+        assertTrue(stats.contains("игр 2, побед 1, поражений 1"), stats);
     }
 
     private static final class SequenceRandom extends Random {
