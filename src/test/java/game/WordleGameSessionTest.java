@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import storage.WordStorage;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -97,17 +99,19 @@ class WordleGameSessionTest {
     }
 
     @Test
-    void feedbackHandlesYoAndLettersAfterYo() {
-        WordStorage storage = new WordStorage(List.of("ёжикя", "яёжик"), new LastChoiceRandom());
+    void feedbackTreatsYoAsItsCanonicalEVariant() {
+        WordStorage storage = new WordStorage(List.of("орел", "ёжик", "поле", "книга"), new LastChoiceRandom());
         session = new WordleGameSession(storage);
-        assertTrue(session.processInput("яёжик").contains("(я) (ё) (ж) (и) (к)"));
+        session.processInput("\\level 4");
+        String response = session.processInput("ёжик");
+        assertTrue(response.contains("(ё)"), response);
     }
 
     @Test
     void levelCommandChangesRequiredWordLength() {
         session = new WordleGameSession(new WordStorage());
         TurnResult changed = session.processTurn("\\level 4");
-        assertEquals(GameOutcome.DIFFICULTY_CHANGED, changed.outcome());
+        assertEquals(GameOutcome.LENGTH_CHANGED, changed.outcome());
         assertEquals(4, session.getWordLength());
         assertTrue(session.processInput("домик").contains("ровно из 4"));
         assertTrue(session.processInput("зима").contains("Результат:"));
@@ -118,7 +122,7 @@ class WordleGameSessionTest {
         session = new WordleGameSession(new WordStorage());
         assertTrue(session.getWelcomeMessage().contains("Перед первой игрой выбери длину"));
         TurnResult selected = session.processTurn("4");
-        assertEquals(GameOutcome.DIFFICULTY_CHANGED, selected.outcome());
+        assertEquals(GameOutcome.LENGTH_CHANGED, selected.outcome());
         assertEquals(4, session.getWordLength());
     }
 
@@ -133,10 +137,30 @@ class WordleGameSessionTest {
 
     @Test
     void hintRevealsALetterAndCostsOneAttempt() {
+        session = new WordleGameSession(
+                new WordStorage(List.of("книга"), new FirstChoiceRandom()), new FirstChoiceRandom());
         TurnResult hint = session.processTurn("\\hint");
         assertEquals(GameOutcome.HINT, hint.outcome());
-        assertTrue(hint.message().contains("Подсказка: позиция"));
+        assertTrue(hint.message().contains("Подсказка: позиция 1 — «к»"), hint.message());
+        assertTrue(hint.message().contains("к _ _ _ _"), hint.message());
         assertTrue(hint.message().contains("Осталось попыток: 5"));
+    }
+
+    @Test
+    void difficultyCommandStartsRoundFromSelectedPool() {
+        WordStorage storage = new WordStorage(
+                Map.of(5, Set.of("арбуз", "русак")), Set.of("арбуз"), new FirstChoiceRandom());
+        session = new WordleGameSession(storage);
+        TurnResult selected = session.processTurn("\\difficulty hard");
+        assertEquals(GameOutcome.DIFFICULTY_CHANGED, selected.outcome());
+        assertTrue(session.processInput("русак").contains("Поздравляю"));
+    }
+
+    @Test
+    void exitCommandReturnsExitOutcome() {
+        TurnResult result = session.processTurn("\\exit");
+        assertEquals(GameOutcome.EXIT, result.outcome());
+        assertTrue(result.message().contains("До свидания"));
     }
 
     private static final class FirstChoiceRandom extends Random {

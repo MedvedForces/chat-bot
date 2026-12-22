@@ -13,94 +13,92 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 public class WordStorage implements IWordSource {
-    private static final Pattern RUSSIAN_WORD = Pattern.compile("[а-яё]+");
-    private static final Set<String> EASY_WORDS = Set.of(
-            "арбуз", "белка", "берег", "билет", "блюдо", "ветер", "вилка",
-            "вишня", "волна", "время", "груша", "дверь", "доска", "домик", "дорога",
-            "жираф", "зебра", "зеркало", "зима", "игра", "карандаш", "карта", "касса",
-            "книга", "кошка", "кресло", "лампа", "лимон", "ложка", "машина", "медведь",
-            "молоко", "мостик", "облако", "огонь", "окно", "орёл", "осень", "пальто",
-            "песок", "письмо", "плита", "поезд", "птица", "ручка", "рыба", "сапог",
-            "сахар", "солнце", "стена", "стол", "трава", "утро", "флаг", "хлеб",
-            "цветок", "чайник", "школа", "яблоко"
-    );
-    public static final List<Integer> SUPPORTED_LENGTHS = List.of(4, 5, 6, 7, 8, 9);
+    public static final List<Integer> SUPPORTED_LENGTHS = WordRules.SUPPORTED_LENGTHS;
 
-    private final Map<Integer, Set<String>> dictionaries;
+    private final Map<Integer, List<String>> dictionaries;
+    private final Map<Integer, Map<WordDifficulty, List<String>>> difficultyPools;
+    private final Set<String> easyWords;
     private final Random random;
 
     public WordStorage() {
-        this(loadDictionaries(), new Random());
+        this(loadResources(), new Random());
+    }
+
+    private WordStorage(Resources resources, Random random) {
+        this(resources.words(), resources.easyWords(), random);
     }
 
     public WordStorage(List<String> words, Random random) {
-        this(groupByLength(words), random);
+        this(groupByLength(words), Set.of(), random);
     }
 
-    public WordStorage(Map<Integer, Set<String>> dictionaries, Random random) {
+    public WordStorage(Map<Integer, Set<String>> words, Random random) {
+        this(words, Set.of(), random);
+    }
+
+    public WordStorage(Map<Integer, Set<String>> words, Set<String> easyWords, Random random) {
+        Objects.requireNonNull(words, "words");
         this.random = Objects.requireNonNull(random, "random");
-        Objects.requireNonNull(dictionaries, "dictionaries");
-        Map<Integer, Set<String>> validated = new HashMap<>();
-        dictionaries.forEach((length, words) -> {
-            if (length == null || length < 1 || words == null || words.isEmpty()
-                    || words.stream().anyMatch(word -> word == null || word.length() != length
-                    || !RUSSIAN_WORD.matcher(word).matches())) {
+        Objects.requireNonNull(easyWords, "easyWords");
+        this.easyWords = easyWords.stream().map(String::trim).map(WordRules::canonicalizeYo)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+        Map<Integer, List<String>> cachedWords = new HashMap<>();
+        Map<Integer, Map<WordDifficulty, List<String>>> cachedPools = new HashMap<>();
+        words.forEach((length, set) -> {
+            if (length == null || !WordRules.SUPPORTED_LENGTHS.contains(length)
+                    || set == null || set.isEmpty()
+                    || set.stream().anyMatch(word -> !WordRules.isValidRussianWord(word, length))) {
                 throw new IllegalArgumentException("Словарь должен содержать русские слова нужной длины");
             }
-            validated.put(length, Set.copyOf(words));
+            List<String> all = set.stream().map(String::trim).map(WordRules::canonicalizeYo)
+                    .distinct().sorted().toList();
+            List<String> easy = all.stream().filter(this.easyWords::contains).toList();
+            List<String> hard = all.stream().filter(word -> !this.easyWords.contains(word)).toList();
+            Map<WordDifficulty, List<String>> pools = Map.of(
+                    WordDifficulty.EASY, easy,
+                    WordDifficulty.NORMAL, all,
+                    WordDifficulty.HARD, hard);
+            cachedWords.put(length, all);
+            cachedPools.put(length, pools);
         });
-        if (validated.isEmpty()) {
+        if (cachedWords.isEmpty()) {
             throw new IllegalArgumentException("Словари не должны быть пустыми");
         }
-        this.dictionaries = Map.copyOf(validated);
+        this.dictionaries = Map.copyOf(cachedWords);
+        this.difficultyPools = Map.copyOf(cachedPools);
     }
 
     @Override
     public String getRandomWord(int length) {
-        List<String> words = dictionaryFor(length).stream().sorted().toList();
-        return words.get(random.nextInt(words.size()));
+        return randomFrom(dictionaryFor(length));
     }
 
     @Override
     public String getRandomWord(int length, WordDifficulty difficulty) {
         Objects.requireNonNull(difficulty, "difficulty");
-        Set<String> words = dictionaryFor(length);
-        List<String> filtered = words.stream().sorted()
-                .filter(word -> switch (difficulty) {
-                    case EASY -> EASY_WORDS.contains(word);
-                    case NORMAL -> true;
-                    case HARD -> !EASY_WORDS.contains(word);
-                })
-                .toList();
-        if (filtered.isEmpty()) {
+        List<String> pool = difficultyPools.getOrDefault(length, Map.of()).getOrDefault(difficulty, List.of());
+        if (pool.isEmpty()) {
             throw new IllegalArgumentException("Для длины " + length + " нет слов уровня " + difficulty);
         }
-        return filtered.get(random.nextInt(filtered.size()));
+        return randomFrom(pool);
     }
 
     @Override
     public boolean isValidWord(String word, int length) {
-        if (word == null) {
+        if (!WordRules.isValidRussianWord(word, length)) {
             return false;
         }
-        String normalized = word.trim().toLowerCase(Locale.ROOT);
-        return normalized.length() == length && RUSSIAN_WORD.matcher(normalized).matches()
-                && dictionaries.getOrDefault(length, Set.of()).contains(normalized);
+        return dictionaries.getOrDefault(length, List.of()).contains(WordRules.canonicalizeYo(word.trim()));
     }
 
-    public String getRandomWord() {
-        return getRandomWord(5);
+    private String randomFrom(List<String> pool) {
+        return pool.get(random.nextInt(pool.size()));
     }
 
-    public boolean isValidWord(String word) {
-        return isValidWord(word, 5);
-    }
-
-    private Set<String> dictionaryFor(int length) {
-        Set<String> words = dictionaries.get(length);
+    private List<String> dictionaryFor(int length) {
+        List<String> words = dictionaries.get(length);
         if (words == null || words.isEmpty()) {
             throw new IllegalArgumentException("Нет словаря для длины " + length);
         }
@@ -119,24 +117,31 @@ public class WordStorage implements IWordSource {
         return result;
     }
 
-    private static Map<Integer, Set<String>> loadDictionaries() {
+    private static Resources loadResources() {
         Map<Integer, Set<String>> loaded = new HashMap<>();
-        for (int length : SUPPORTED_LENGTHS) {
+        for (int length : WordRules.SUPPORTED_LENGTHS) {
             String resource = "/dictionaries/" + length + "letters.txt";
-            InputStream stream = WordStorage.class.getResourceAsStream(resource);
-            if (stream == null) {
-                throw new IllegalStateException("Не найден ресурс " + resource);
-            }
-            try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-                Set<String> words = new HashSet<>();
-                reader.lines().map(String::trim).map(word -> word.toLowerCase(Locale.ROOT))
-                        .filter(word -> !word.isEmpty()).forEach(words::add);
-                loaded.put(length, words);
-            } catch (IOException exception) {
-                throw new IllegalStateException("Не удалось прочитать " + resource, exception);
-            }
+            loaded.put(length, readWords(resource));
         }
-        return loaded;
+        Set<String> easyWords = readWords("/dictionaries/easy-words.txt");
+        return new Resources(loaded, easyWords);
+    }
+
+    private static Set<String> readWords(String resource) {
+        InputStream stream = WordStorage.class.getResourceAsStream(resource);
+        if (stream == null) {
+            throw new IllegalStateException("Не найден ресурс " + resource);
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
+            Set<String> words = new HashSet<>();
+            reader.lines().map(String::trim).map(word -> word.toLowerCase(Locale.ROOT))
+                    .filter(word -> !word.isEmpty()).forEach(words::add);
+            return words;
+        } catch (IOException exception) {
+            throw new IllegalStateException("Не удалось прочитать " + resource, exception);
+        }
+    }
+
+    private record Resources(Map<Integer, Set<String>> words, Set<String> easyWords) {
     }
 }

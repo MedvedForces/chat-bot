@@ -5,22 +5,21 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 import storage.IWordSource;
 import storage.WordDifficulty;
+import storage.WordRules;
 
 public class WordleGameSession {
     public static final int MAX_ATTEMPTS = 6;
-    public static final List<Integer> SUPPORTED_LENGTHS = List.of(4, 5, 6, 7, 8, 9);
-    private static final Pattern RUSSIAN_WORD = Pattern.compile("[а-яё]+");
+    public static final List<Integer> SUPPORTED_LENGTHS = WordRules.SUPPORTED_LENGTHS;
     private static final Map<String, Command> COMMANDS = Map.of(
             "\\help", Command.HELP,
             "\\new", Command.NEW_GAME,
             "\\hint", Command.HINT,
-            "\\stats", Command.STATISTICS,
             "\\exit", Command.EXIT,
             "exit", Command.EXIT
     );
@@ -29,23 +28,29 @@ public class WordleGameSession {
             "Угадай слово за " + MAX_ATTEMPTS + " попыток.\n" +
             "Подсказки: [буква] на месте, (буква) есть в слове, _ нет в слове.\n" +
             "Команда \\hint открывает случайную букву и тратит одну попытку.\n" +
-            "Перед первой игрой выбери длину: введи число от 4 до 9. По умолчанию — 5 " +
+            "Перед первой игрой выбери длину: введи число от 4 до 9. По умолчанию — " +
+            WordRules.DEFAULT_LENGTH + " " +
             "(нажми Enter или сразу введи пятибуквенное слово).\n" +
             "Команды: \\help, \\new, \\hint, \\stats, \\level 4..9, \\difficulty easy|normal|hard, \\exit.\n" +
             "После завершения игры можно сразу ввести догадку для новой игры.";
 
     private final IWordSource wordSource;
-    private final Random random = new Random();
+    private final Random random;
     private final Set<Integer> hintedPositions = new HashSet<>();
     private String secretWord;
     private int attemptsLeft;
-    private int wordLength = 5;
+    private int wordLength = WordRules.DEFAULT_LENGTH;
     private WordDifficulty wordDifficulty = WordDifficulty.NORMAL;
     private boolean isGameOver;
     private boolean awaitingInitialLengthChoice = true;
 
     public WordleGameSession(IWordSource wordSource) {
-        this.wordSource = wordSource;
+        this(wordSource, new Random());
+    }
+
+    WordleGameSession(IWordSource wordSource, Random random) {
+        this.wordSource = Objects.requireNonNull(wordSource, "wordSource");
+        this.random = Objects.requireNonNull(random, "random");
         startNewGame();
     }
 
@@ -83,12 +88,13 @@ public class WordleGameSession {
             if (trimmed.isEmpty()) {
                 awaitingInitialLengthChoice = false;
                 startNewGame();
-                return result(GameOutcome.NEW_GAME, "По умолчанию выбрано 5 букв. Игра началась!");
+                return result(GameOutcome.NEW_GAME, "По умолчанию выбрано " + WordRules.DEFAULT_LENGTH +
+                        " букв. Игра началась!");
             }
-            if (trimmed.matches("[4-9]")) {
+            if (isLengthSelection(trimmed)) {
                 return changeLength(trimmed);
             }
-            if (trimmed.length() == 5 && RUSSIAN_WORD.matcher(trimmed).matches()) {
+            if (WordRules.isValidRussianWord(trimmed, WordRules.DEFAULT_LENGTH)) {
                 awaitingInitialLengthChoice = false;
             } else {
                 return result(GameOutcome.INVALID_INPUT,
@@ -101,7 +107,7 @@ public class WordleGameSession {
         if (isGameOver) {
             startNewGame();
         }
-        if (trimmed.length() != wordLength || !RUSSIAN_WORD.matcher(trimmed).matches()) {
+        if (!WordRules.isValidRussianWord(trimmed, wordLength)) {
             return result(GameOutcome.INVALID_INPUT,
                     "Слово должно состоять ровно из " + wordLength + " русских букв.");
         }
@@ -111,7 +117,7 @@ public class WordleGameSession {
 
         attemptsLeft--;
         String feedback = evaluateGuess(trimmed, secretWord);
-        if (trimmed.equals(secretWord)) {
+        if (WordRules.canonicalizeYo(trimmed).equals(WordRules.canonicalizeYo(secretWord))) {
             isGameOver = true;
             return result(GameOutcome.WON, "Поздравляю! Ты угадал слово: " + secretWord +
                     ". Введи \\new или сразу догадку для следующей игры.");
@@ -134,7 +140,6 @@ public class WordleGameSession {
                         wordDifficulty.name().toLowerCase(Locale.ROOT) + ". Введи слово:");
             }
             case HINT -> giveHint();
-            case STATISTICS -> result(GameOutcome.STATISTICS, "");
             case EXIT -> result(GameOutcome.EXIT, "До свидания!");
         };
     }
@@ -153,7 +158,7 @@ public class WordleGameSession {
             wordLength = requestedLength;
             awaitingInitialLengthChoice = false;
             startNewGame();
-            return result(GameOutcome.DIFFICULTY_CHANGED,
+            return result(GameOutcome.LENGTH_CHANGED,
                     "Установлена длина " + wordLength + ". Новая игра началась, введи слово:");
         } catch (NumberFormatException exception) {
             return result(GameOutcome.INVALID_INPUT, "Используй команду \\level с числом от 4 до 9.");
@@ -211,16 +216,18 @@ public class WordleGameSession {
     }
 
     private String evaluateGuess(String guess, String secret) {
+        String comparableGuess = WordRules.canonicalizeYo(guess);
+        String comparableSecret = WordRules.canonicalizeYo(secret);
         LetterStatus[] statuses = new LetterStatus[wordLength];
         int[] remaining = new int[Alphabet.LETTERS.length()];
         for (int i = 0; i < wordLength; i++) {
-            if (guess.charAt(i) != secret.charAt(i)) {
-                remaining[Alphabet.indexOf(secret.charAt(i))]++;
+            if (comparableGuess.charAt(i) != comparableSecret.charAt(i)) {
+                remaining[Alphabet.indexOf(comparableSecret.charAt(i))]++;
             }
         }
         for (int i = 0; i < wordLength; i++) {
-            char guessed = guess.charAt(i);
-            if (guessed == secret.charAt(i)) {
+            char guessed = comparableGuess.charAt(i);
+            if (guessed == comparableSecret.charAt(i)) {
                 statuses[i] = LetterStatus.CORRECT_POSITION;
             } else if (remaining[Alphabet.indexOf(guessed)] > 0) {
                 statuses[i] = LetterStatus.PRESENT;
@@ -262,7 +269,15 @@ public class WordleGameSession {
         return wordLength;
     }
 
-    private enum Command { HELP, NEW_GAME, HINT, STATISTICS, EXIT }
+    private static boolean isLengthSelection(String value) {
+        try {
+            return SUPPORTED_LENGTHS.contains(Integer.parseInt(value));
+        } catch (NumberFormatException exception) {
+            return false;
+        }
+    }
+
+    private enum Command { HELP, NEW_GAME, HINT, EXIT }
 
     private static final class Alphabet {
         private static final String LETTERS = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя";

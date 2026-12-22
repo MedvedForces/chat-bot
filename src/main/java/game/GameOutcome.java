@@ -11,5 +11,6 @@ public enum GameOutcome {
     HINT,
     STATISTICS,
     DIFFICULTY_CHANGED,
+    LENGTH_CHANGED,
     EXIT
 }

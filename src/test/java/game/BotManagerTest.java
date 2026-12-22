@@ -61,6 +61,15 @@ class BotManagerTest {
         assertTrue(stats.contains("игр 2, побед 1, поражений 1"), stats);
     }
 
+    @Test
+    void statisticsCommandDoesNotCreateAnEmptyGameSession() {
+        BotManager manager = new BotManager(new WordStorage(
+                List.of("книга", "лампа"), new SequenceRandom()));
+        String stats = manager.handleMessage("user-1", "\\stats");
+        assertTrue(stats.contains("игр 0, побед 0, поражений 0"), stats);
+        assertEquals(0, manager.getActiveSessionCount());
+    }
+
     private static final class SequenceRandom extends Random {
         private int next;
 

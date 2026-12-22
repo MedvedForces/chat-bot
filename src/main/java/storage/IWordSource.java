@@ -3,9 +3,7 @@ package storage;
 public interface IWordSource {
     String getRandomWord(int length);
 
-    default String getRandomWord(int length, WordDifficulty difficulty) {
-        return getRandomWord(length);
-    }
+    String getRandomWord(int length, WordDifficulty difficulty);
 
     boolean isValidWord(String word, int length);
 }

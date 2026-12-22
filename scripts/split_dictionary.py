@@ -46,7 +46,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=f"Разложить русский словарь по длине слов ({MIN_LENGTH}–{MAX_LENGTH})")
     parser.add_argument("source", nargs="?", type=Path,
-                        default=ROOT / "src/main/resources/dictionary.txt",
+                        default=ROOT / "dictionary.txt",
                         help="исходный UTF-8 файл, по одному слову на строку")
     parser.add_argument("--output-dir", type=Path,
                         default=ROOT / "src/main/resources/dictionaries",

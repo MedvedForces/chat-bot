@@ -1,30 +1,31 @@
 package game;
 
 import logging.GameLogger;
-import storage.WordStorage;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.logging.Logger;
+import storage.IWordSource;
 
 public class BotManager {
     private static final long SESSION_IDLE_TIMEOUT_NANOS = TimeUnit.MINUTES.toNanos(30);
     private static final Logger LOGGER = GameLogger.getLogger();
 
-    private final WordStorage wordStorage;
+    private final IWordSource wordSource;
     private final LongSupplier nanoTime;
     private final ConcurrentMap<String, SessionEntry> sessions = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, PlayerStats> playerStats = new ConcurrentHashMap<>();
 
-    public BotManager(WordStorage wordStorage) {
-        this(wordStorage, System::nanoTime);
+    public BotManager(IWordSource wordSource) {
+        this(wordSource, System::nanoTime);
     }
 
-    BotManager(WordStorage wordStorage, LongSupplier nanoTime) {
-        this.wordStorage = wordStorage;
-        this.nanoTime = nanoTime;
+    BotManager(IWordSource wordSource, LongSupplier nanoTime) {
+        this.wordSource = Objects.requireNonNull(wordSource, "wordSource");
+        this.nanoTime = Objects.requireNonNull(nanoTime, "nanoTime");
     }
 
     public String handleMessage(String userId, String message) {
@@ -35,15 +36,24 @@ public class BotManager {
         long now = nanoTime.getAsLong();
         removeExpiredSessions(now);
 
+        if (message != null && message.trim().equalsIgnoreCase("\\stats")) {
+            LOGGER.info("user=" + formatMessage(userId) + " event=input message=" + formatMessage(message));
+            TurnResult turn = new TurnResult(GameOutcome.STATISTICS,
+                    playerStats.getOrDefault(userId, PlayerStats.EMPTY).asMessage());
+            LOGGER.info("user=" + formatMessage(userId) + " event=output outcome=" + turn.outcome()
+                    + " message=" + formatMessage(turn.message()));
+            return turn;
+        }
+
         AtomicReference<TurnResult> response = new AtomicReference<>();
         sessions.compute(userId, (id, entry) -> {
             if (entry == null) {
-                entry = new SessionEntry(new WordleGameSession(wordStorage), now);
+                entry = new SessionEntry(new WordleGameSession(wordSource), now);
                 LOGGER.info("user=" + formatMessage(userId) + " event=session_created");
             }
             synchronized (entry) {
                 if (isExpired(entry, now)) {
-                    entry = new SessionEntry(new WordleGameSession(wordStorage), now);
+                    entry = new SessionEntry(new WordleGameSession(wordSource), now);
                     LOGGER.info("user=" + formatMessage(userId) + " event=session_expired_restarted");
                 }
                 entry.lastActivityNanos = now;
@@ -53,10 +63,6 @@ public class BotManager {
                 if (outcome == GameOutcome.WON || outcome == GameOutcome.LOST) {
                     playerStats.compute(userId, (key, stats) -> (stats == null ? PlayerStats.EMPTY : stats)
                             .record(outcome));
-                }
-                if (turn.outcome() == GameOutcome.STATISTICS) {
-                    PlayerStats stats = playerStats.getOrDefault(userId, PlayerStats.EMPTY);
-                    turn = new TurnResult(GameOutcome.STATISTICS, stats.asMessage());
                 }
                 response.set(turn);
                 LOGGER.info("user=" + formatMessage(userId) + " event=output outcome=" + turn.outcome()
