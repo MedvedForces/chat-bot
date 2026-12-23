@@ -36,6 +36,12 @@ public class BotManager {
         long now = nanoTime.getAsLong();
         removeExpiredSessions(now);
 
+        if (isCommand(message, "\\help")) {
+            logInput(userId, message);
+            TurnResult turn = new TurnResult(GameOutcome.HELP, getGeneralWelcomeMessage());
+            logOutput(userId, turn);
+            return turn;
+        }
         if (message != null && message.trim().equalsIgnoreCase("\\stats")) {
             logInput(userId, message);
             TurnResult turn = new TurnResult(GameOutcome.STATISTICS,
@@ -72,6 +78,10 @@ public class BotManager {
             }
         });
         return response.get();
+    }
+
+    private static boolean isCommand(String message, String command) {
+        return message != null && message.trim().equalsIgnoreCase(command);
     }
 
     public String getGeneralWelcomeMessage() {
