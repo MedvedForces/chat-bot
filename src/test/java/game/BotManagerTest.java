@@ -17,6 +17,7 @@ class BotManagerTest {
                 List.of("книга", "лампа"), new SequenceRandom()));
 
         assertTrue(manager.getGeneralWelcomeMessage().contains("Привет!"));
+        assertTrue(manager.getGeneralWelcomeMessage().contains("\\stats"));
         assertEquals(0, manager.getActiveSessionCount());
         assertTrue(manager.handleMessage("user-1", "лампа").contains("Результат:"));
         assertTrue(manager.handleMessage("user-2", "книга").contains("Результат:"));

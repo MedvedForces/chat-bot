@@ -108,13 +108,26 @@ class WordleGameSessionTest {
     }
 
     @Test
+    void revealsYoWordWithOriginalYoSpelling() {
+        WordStorage storage = new WordStorage(List.of("орёл", "домо", "книга"), new LastChoiceRandom());
+        session = new WordleGameSession(storage);
+        session.processInput("\\level 4");
+        for (int i = 0; i < WordleGameSession.MAX_ATTEMPTS - 1; i++) {
+            session.processInput("домо");
+        }
+        String response = session.processInput("домо");
+        assertTrue(response.contains("орёл"), response);
+    }
+
+    @Test
     void levelCommandChangesRequiredWordLength() {
         session = new WordleGameSession(new WordStorage());
         TurnResult changed = session.processTurn("\\level 4");
         assertEquals(GameOutcome.LENGTH_CHANGED, changed.outcome());
         assertEquals(4, session.getWordLength());
         assertTrue(session.processInput("домик").contains("ровно из 4"));
-        assertTrue(session.processInput("зима").contains("Результат:"));
+        TurnResult guess = session.processTurn("зима");
+        assertTrue(guess.outcome() == GameOutcome.CONTINUE || guess.outcome() == GameOutcome.WON);
     }
 
     @Test
@@ -154,6 +167,29 @@ class WordleGameSessionTest {
         TurnResult selected = session.processTurn("\\difficulty hard");
         assertEquals(GameOutcome.DIFFICULTY_CHANGED, selected.outcome());
         assertTrue(session.processInput("русак").contains("Поздравляю"));
+    }
+
+    @Test
+    void unavailableDifficultyDoesNotResetCurrentGame() {
+        WordStorage storage = new WordStorage(List.of("книга", "лампа"), new FirstChoiceRandom());
+        session = new WordleGameSession(storage);
+        session.processInput("лампа");
+
+        TurnResult unavailable = session.processTurn("\\difficulty easy");
+        assertEquals(GameOutcome.INVALID_INPUT, unavailable.outcome());
+        assertTrue(session.processInput("лампа").contains("Осталось попыток: 4"));
+    }
+
+    @Test
+    void unavailableLengthDoesNotResetCurrentGame() {
+        WordStorage storage = new WordStorage(List.of("книга", "лампа"), new FirstChoiceRandom());
+        session = new WordleGameSession(storage);
+        session.processInput("лампа");
+
+        TurnResult unavailable = session.processTurn("\\level 4");
+        assertEquals(GameOutcome.INVALID_INPUT, unavailable.outcome());
+        assertEquals(5, session.getWordLength());
+        assertTrue(session.processInput("лампа").contains("Осталось попыток: 4"));
     }
 
     @Test

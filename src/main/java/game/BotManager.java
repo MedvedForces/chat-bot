@@ -37,11 +37,10 @@ public class BotManager {
         removeExpiredSessions(now);
 
         if (message != null && message.trim().equalsIgnoreCase("\\stats")) {
-            LOGGER.info("user=" + formatMessage(userId) + " event=input message=" + formatMessage(message));
+            logInput(userId, message);
             TurnResult turn = new TurnResult(GameOutcome.STATISTICS,
                     playerStats.getOrDefault(userId, PlayerStats.EMPTY).asMessage());
-            LOGGER.info("user=" + formatMessage(userId) + " event=output outcome=" + turn.outcome()
-                    + " message=" + formatMessage(turn.message()));
+            logOutput(userId, turn);
             return turn;
         }
 
@@ -49,15 +48,15 @@ public class BotManager {
         sessions.compute(userId, (id, entry) -> {
             if (entry == null) {
                 entry = new SessionEntry(new WordleGameSession(wordSource), now);
-                LOGGER.info("user=" + formatMessage(userId) + " event=session_created");
+                logEvent(userId, "session_created");
             }
             synchronized (entry) {
                 if (isExpired(entry, now)) {
                     entry = new SessionEntry(new WordleGameSession(wordSource), now);
-                    LOGGER.info("user=" + formatMessage(userId) + " event=session_expired_restarted");
+                    logEvent(userId, "session_expired_restarted");
                 }
                 entry.lastActivityNanos = now;
-                LOGGER.info("user=" + formatMessage(userId) + " event=input message=" + formatMessage(message));
+                logInput(userId, message);
                 TurnResult turn = entry.session.processTurn(message);
                 GameOutcome outcome = turn.outcome();
                 if (outcome == GameOutcome.WON || outcome == GameOutcome.LOST) {
@@ -65,8 +64,7 @@ public class BotManager {
                             .record(outcome));
                 }
                 response.set(turn);
-                LOGGER.info("user=" + formatMessage(userId) + " event=output outcome=" + turn.outcome()
-                        + " message=" + formatMessage(turn.message()));
+                logOutput(userId, turn);
                 if (entry.session.isGameOver()) {
                     LOGGER.info("user=" + formatMessage(userId) + " event=game_finished outcome=" + turn.outcome());
                 }
@@ -77,7 +75,7 @@ public class BotManager {
     }
 
     public String getGeneralWelcomeMessage() {
-        return WordleGameSession.WELCOME_MESSAGE;
+        return WordleGameSession.WELCOME_MESSAGE + "\nКоманда \\stats показывает статистику игр.";
     }
 
     public int getActiveSessionCount() {
@@ -93,7 +91,7 @@ public class BotManager {
                     }
                     synchronized (current) {
                         if (isExpired(current, now)) {
-                            LOGGER.info("Удалена устаревшая сессия пользователя " + formatMessage(userId));
+                            logEvent(userId, "session_removed reason=idle");
                             return null;
                         }
                         return current;
@@ -111,6 +109,19 @@ public class BotManager {
 
     private static boolean isExpired(SessionEntry entry, long now) {
         return now - entry.lastActivityNanos >= SESSION_IDLE_TIMEOUT_NANOS;
+    }
+
+    private static void logInput(String userId, String message) {
+        LOGGER.info("user=" + formatMessage(userId) + " event=input message=" + formatMessage(message));
+    }
+
+    private static void logOutput(String userId, TurnResult turn) {
+        LOGGER.info("user=" + formatMessage(userId) + " event=output outcome=" + turn.outcome()
+                + " message=" + formatMessage(turn.message()));
+    }
+
+    private static void logEvent(String userId, String event) {
+        LOGGER.info("user=" + formatMessage(userId) + " event=" + event);
     }
 
     private static final class SessionEntry {

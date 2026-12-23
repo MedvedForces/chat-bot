@@ -2,6 +2,7 @@ package storage;
 
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -17,7 +18,7 @@ class WordStorageTest {
         assertNull(WordStorage.class.getResource("/dictionary.txt"));
         for (int length : WordStorage.SUPPORTED_LENGTHS) {
             for (int i = 0; i < 30; i++) {
-                String word = storage.getRandomWord(length);
+                String word = storage.getRandomWord(length, WordDifficulty.NORMAL);
                 assertNotNull(word);
                 assertEquals(length, word.length());
                 assertTrue(storage.isValidWord(word, length));
@@ -47,11 +48,30 @@ class WordStorageTest {
     }
 
     @Test
+    void easyWordResourceContainsMultipleValidWordsForLongLengths() throws Exception {
+        WordStorage storage = new WordStorage();
+        var resource = WordStorageTest.class.getResourceAsStream("/dictionaries/easy-words.txt");
+        assertNotNull(resource);
+        List<String> easyWords;
+        try (resource) {
+            easyWords = new String(resource.readAllBytes(), StandardCharsets.UTF_8).lines().toList();
+        }
+        for (int length : List.of(7, 8, 9)) {
+            List<String> wordsOfLength = easyWords.stream()
+                    .filter(word -> word.length() == length).toList();
+            assertTrue(wordsOfLength.size() >= 2,
+                    "Expected multiple easy words for length " + length);
+            assertTrue(wordsOfLength.stream().allMatch(word -> storage.isValidWord(word, length)),
+                    "All easy words must exist in dictionary for length " + length);
+        }
+    }
+
+    @Test
     void randomWordAlwaysComesFromConfiguredDictionary() {
         List<String> words = List.of("книга", "лампа");
         WordStorage storage = new WordStorage(words, new Random(42));
         for (int i = 0; i < 100; i++) {
-            assertTrue(words.contains(storage.getRandomWord(5)));
+            assertTrue(words.contains(storage.getRandomWord(5, WordDifficulty.NORMAL)));
         }
     }
 
@@ -70,6 +90,18 @@ class WordStorageTest {
     void acceptsYoWhenDictionaryStoresTheCanonicalEVariant() {
         WordStorage storage = new WordStorage(List.of("орел"), new Random(0));
         assertTrue(storage.isValidWord("орёл", 4));
+    }
+
+    @Test
+    void prefersYoSpellingWhenDictionaryContainsBothCanonicalVariants() {
+        WordStorage storage = new WordStorage(Map.of(4, Set.of("орел", "орёл")), new Random(0));
+        assertEquals("орёл", storage.getDisplayWord(4, "орел"));
+    }
+
+    @Test
+    void projectDictionaryPreservesYoSpellingForDisplay() {
+        WordStorage storage = new WordStorage();
+        assertEquals("орёл", storage.getDisplayWord(4, "орел"));
     }
 
     @Test

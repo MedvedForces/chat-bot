@@ -23,4 +23,20 @@ public final class WordRules {
     public static String canonicalizeYo(String word) {
         return word.toLowerCase(Locale.ROOT).replace('ё', 'е');
     }
+
+    public static int minimumLength() {
+        return SUPPORTED_LENGTHS.get(0);
+    }
+
+    public static int maximumLength() {
+        return SUPPORTED_LENGTHS.get(SUPPORTED_LENGTHS.size() - 1);
+    }
+
+    public static String supportedLengthRange() {
+        return minimumLength() + " до " + maximumLength();
+    }
+
+    public static String supportedLengthDescription() {
+        return minimumLength() + ".." + maximumLength();
+    }
 }

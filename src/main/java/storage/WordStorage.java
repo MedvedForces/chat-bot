@@ -17,7 +17,8 @@ import java.util.Set;
 public class WordStorage implements IWordSource {
     public static final List<Integer> SUPPORTED_LENGTHS = WordRules.SUPPORTED_LENGTHS;
 
-    private final Map<Integer, List<String>> dictionaries;
+    private final Map<Integer, Set<String>> dictionarySets;
+    private final Map<Integer, Map<String, String>> displayWords;
     private final Map<Integer, Map<WordDifficulty, List<String>>> difficultyPools;
     private final Set<String> easyWords;
     private final Random random;
@@ -44,7 +45,8 @@ public class WordStorage implements IWordSource {
         Objects.requireNonNull(easyWords, "easyWords");
         this.easyWords = easyWords.stream().map(String::trim).map(WordRules::canonicalizeYo)
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
-        Map<Integer, List<String>> cachedWords = new HashMap<>();
+        Map<Integer, Set<String>> cachedWordSets = new HashMap<>();
+        Map<Integer, Map<String, String>> cachedDisplayWords = new HashMap<>();
         Map<Integer, Map<WordDifficulty, List<String>>> cachedPools = new HashMap<>();
         words.forEach((length, set) -> {
             if (length == null || !WordRules.SUPPORTED_LENGTHS.contains(length)
@@ -52,6 +54,13 @@ public class WordStorage implements IWordSource {
                     || set.stream().anyMatch(word -> !WordRules.isValidRussianWord(word, length))) {
                 throw new IllegalArgumentException("Словарь должен содержать русские слова нужной длины");
             }
+            Map<String, String> displays = new HashMap<>();
+            set.stream().map(String::trim).forEach(word -> {
+                String canonical = WordRules.canonicalizeYo(word);
+                String display = word.toLowerCase(Locale.ROOT);
+                displays.merge(canonical, display, (existing, candidate) ->
+                        candidate.indexOf('ё') >= 0 ? candidate : existing);
+            });
             List<String> all = set.stream().map(String::trim).map(WordRules::canonicalizeYo)
                     .distinct().sorted().toList();
             List<String> easy = all.stream().filter(this.easyWords::contains).toList();
@@ -60,19 +69,16 @@ public class WordStorage implements IWordSource {
                     WordDifficulty.EASY, easy,
                     WordDifficulty.NORMAL, all,
                     WordDifficulty.HARD, hard);
-            cachedWords.put(length, all);
+            cachedWordSets.put(length, Set.copyOf(all));
+            cachedDisplayWords.put(length, Map.copyOf(displays));
             cachedPools.put(length, pools);
         });
-        if (cachedWords.isEmpty()) {
+        if (cachedWordSets.isEmpty()) {
             throw new IllegalArgumentException("Словари не должны быть пустыми");
         }
-        this.dictionaries = Map.copyOf(cachedWords);
+        this.dictionarySets = Map.copyOf(cachedWordSets);
+        this.displayWords = Map.copyOf(cachedDisplayWords);
         this.difficultyPools = Map.copyOf(cachedPools);
-    }
-
-    @Override
-    public String getRandomWord(int length) {
-        return randomFrom(dictionaryFor(length));
     }
 
     @Override
@@ -90,19 +96,21 @@ public class WordStorage implements IWordSource {
         if (!WordRules.isValidRussianWord(word, length)) {
             return false;
         }
-        return dictionaries.getOrDefault(length, List.of()).contains(WordRules.canonicalizeYo(word.trim()));
+        return dictionarySets.getOrDefault(length, Set.of())
+                .contains(WordRules.canonicalizeYo(word.trim()));
+    }
+
+    @Override
+    public String getDisplayWord(int length, String word) {
+        if (word == null) {
+            return null;
+        }
+        String canonical = WordRules.canonicalizeYo(word.trim());
+        return displayWords.getOrDefault(length, Map.of()).getOrDefault(canonical, canonical);
     }
 
     private String randomFrom(List<String> pool) {
         return pool.get(random.nextInt(pool.size()));
-    }
-
-    private List<String> dictionaryFor(int length) {
-        List<String> words = dictionaries.get(length);
-        if (words == null || words.isEmpty()) {
-            throw new IllegalArgumentException("Нет словаря для длины " + length);
-        }
-        return words;
     }
 
     private static Map<Integer, Set<String>> groupByLength(List<String> words) {
